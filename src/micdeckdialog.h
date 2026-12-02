@@ -21,6 +21,7 @@ public:
     explicit MicDeckDialog(MicRouter *router, QSettings *settings,
                            QWidget *parent = nullptr, bool settingsOnly = false);
 
+    void setRouter(MicRouter *router);
     void setTracks(const QStringList &paths, const QStringList &titles,
                    const QString &playlistName);
 
@@ -77,6 +78,7 @@ private:
     QLabel *m_footerLabel = nullptr;
     QPushButton *m_applyButton = nullptr;
     QPushButton *m_stopMixerButton = nullptr;
+    QPushButton *m_stopSoundButton = nullptr;
     QSlider *m_musicVolume = nullptr;
     QSlider *m_voiceVolume = nullptr;
     QSlider *m_monitorVolume = nullptr;

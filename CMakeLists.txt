@@ -63,8 +63,14 @@ qt_add_executable(EchoBoxII
     src/micdeckdialog.cpp
     src/windowsmediasession.h
     src/windowsmediasession.cpp
-    assets/app_icons.qrc
     ${APP_ICON_SOURCES}
+)
+
+add_custom_command(TARGET EchoBoxII POST_BUILD
+    COMMAND "${CMAKE_COMMAND}" -E copy_directory
+            "${CMAKE_CURRENT_SOURCE_DIR}/assets/app_icons"
+            "$<TARGET_FILE_DIR:EchoBoxII>/app_icons"
+    COMMENT "Copying application icon themes"
 )
 
 if(WIN32)
@@ -74,7 +80,8 @@ if(WIN32)
     if(MINGW)
         # The helper is copied to TEMP and must start without Qt/MinGW DLLs.
         target_link_options(EchoBoxUpdater PRIVATE
-            -static -static-libgcc -static-libstdc++)
+            -static -static-libgcc -static-libstdc++
+            $<$<CONFIG:Release>:-s>)
     endif()
 endif()
 
@@ -100,6 +107,15 @@ target_link_libraries(EchoBoxII PRIVATE
     Qt6::MultimediaWidgets
     Qt6::Network
 )
+
+if(MINGW)
+    target_compile_options(EchoBoxII PRIVATE
+        $<$<CONFIG:Release>:-ffunction-sections>
+        $<$<CONFIG:Release>:-fdata-sections>)
+    target_link_options(EchoBoxII PRIVATE
+        $<$<CONFIG:Release>:-Wl,--gc-sections>
+        $<$<CONFIG:Release>:-s>)
+endif()
 
 if(WIN32)
     target_link_libraries(EchoBoxII PRIVATE ole32 runtimeobject shell32 uuid)

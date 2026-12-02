@@ -166,6 +166,7 @@ private:
     void setupUi();
     void setupTray();
     void setupConnections();
+    void initializeMediaBackend();
     void applyTheme();
     void applyModernLayout();
     void showMiniMoreMenu();

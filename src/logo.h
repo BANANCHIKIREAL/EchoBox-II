@@ -8,6 +8,8 @@
 #include <QHash>
 #include <QPixmapCache>
 #include <QRectF>
+#include <QCoreApplication>
+#include <QDir>
 #include <cmath>
 #include "thememanager.h"
 
@@ -21,18 +23,20 @@ inline QPixmap createLogo(int size, const ThemePalette &baseTheme,
     if (QPixmapCache::find(cacheKey, &cached)) return cached;
 
     static const QHash<QString, QString> illustratedIcons = {
-        {"cosmic", ":/app-icons/cosmic.png"},
-        {"aurora", ":/app-icons/aurora.png"},
-        {"sunset", ":/app-icons/sunset.png"},
-        {"ocean", ":/app-icons/ocean.png"},
-        {"mono", ":/app-icons/mono.png"},
-        {"ruby", ":/app-icons/ruby.png"},
-        {"cloud", ":/app-icons/cloud.png"},
-        {"ember", ":/app-icons/ember.png"},
+        {"cosmic", "cosmic.png"},
+        {"aurora", "aurora.png"},
+        {"sunset", "sunset.png"},
+        {"ocean", "ocean.png"},
+        {"mono", "mono.png"},
+        {"ruby", "ruby.png"},
+        {"cloud", "cloud.png"},
+        {"ember", "ember.png"},
     };
     const auto illustratedIt = illustratedIcons.constFind(iconStyle);
     if (illustratedIt != illustratedIcons.cend()) {
-        const QPixmap source(illustratedIt.value());
+        const QString sourcePath = QDir(QCoreApplication::applicationDirPath())
+                                       .filePath("app_icons/" + illustratedIt.value());
+        const QPixmap source(sourcePath);
         if (!source.isNull()) {
             QPixmap scaled = source.scaled(
                 size, size, Qt::KeepAspectRatio, Qt::SmoothTransformation);

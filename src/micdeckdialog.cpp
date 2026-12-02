@@ -68,7 +68,7 @@ bool supportedAudio(const QString &path)
 
 MicDeckDialog::MicDeckDialog(MicRouter *router, QSettings *settings, QWidget *parent,
                              bool settingsOnly)
-    : QWidget(parent), m_router(router), m_settings(settings), m_settingsOnly(settingsOnly)
+    : QWidget(parent), m_settings(settings), m_settingsOnly(settingsOnly)
 {
     setObjectName("micDeckPage");
     setAcceptDrops(true);
@@ -78,6 +78,24 @@ MicDeckDialog::MicDeckDialog(MicRouter *router, QSettings *settings, QWidget *pa
     refreshDevices();
     rebuildCards();
     updateRunningUi();
+
+    setRouter(router);
+}
+
+void MicDeckDialog::setRouter(MicRouter *router)
+{
+    if (m_router == router) return;
+
+    if (m_router) {
+        disconnect(m_router, nullptr, this, nullptr);
+        disconnect(m_stopMixerButton, nullptr, m_router, nullptr);
+        disconnect(m_stopSoundButton, nullptr, m_router, nullptr);
+    }
+    m_router = router;
+    if (!m_router) {
+        updateRunningUi();
+        return;
+    }
 
     connect(m_router, &MicRouter::activeChanged, this,
             [this] { updateRunningUi(); });
@@ -94,6 +112,12 @@ MicDeckDialog::MicDeckDialog(MicRouter *router, QSettings *settings, QWidget *pa
         m_level->setValue(qRound(level * 100.0f));
         m_levelDecay->start();
     });
+    connect(m_stopMixerButton, &QPushButton::clicked, m_router, &MicRouter::stop);
+    connect(m_stopSoundButton, &QPushButton::clicked, m_router, &MicRouter::stopSound);
+    m_router->setMusicVolume(m_musicVolume->value() / 100.0f);
+    m_router->setVoiceVolume(m_voiceVolume->value() / 100.0f);
+    m_router->setMonitorVolume(m_monitorVolume->value() / 100.0f);
+    updateRunningUi();
 }
 
 void MicDeckDialog::buildUi()
@@ -175,7 +199,7 @@ void MicDeckDialog::buildUi()
     connect(refresh, &QPushButton::clicked, this, &MicDeckDialog::refreshDevices);
     connect(m_mixVoiceCheck, &QCheckBox::toggled, this, &MicDeckDialog::updateVoiceUi);
     connect(m_applyButton, &QPushButton::clicked, this, [this] {
-        if (m_settingsOnly && !m_router->isActive()) {
+        if (m_settingsOnly && (!m_router || !m_router->isActive())) {
             saveRoutingSettings();
             m_footerLabel->setText("Настройки сохранены");
             return;
@@ -188,11 +212,10 @@ void MicDeckDialog::buildUi()
                 const QSignalBlocker blocker(m_enabledCheck);
                 m_enabledCheck->setChecked(false);
             }
-        } else if (m_router->isActive()) {
+        } else if (m_router && m_router->isActive()) {
             m_router->stop();
         }
     });
-    connect(m_stopMixerButton, &QPushButton::clicked, m_router, &MicRouter::stop);
     root->addWidget(panel);
 
     auto *explain = new QLabel(
@@ -209,6 +232,7 @@ void MicDeckDialog::buildUi()
     sectionRow->addWidget(section);
     sectionRow->addStretch();
     auto *stopSound = new QPushButton("Стоп", this);
+    m_stopSoundButton = stopSound;
     auto *addSound = new QPushButton("+ Добавить в EchoBox", this);
     addSound->setObjectName("playlistBrowserOpen");
     sectionRow->addWidget(stopSound);
@@ -224,7 +248,6 @@ void MicDeckDialog::buildUi()
     connect(windowsSound, &QPushButton::clicked, this, [] {
         QDesktopServices::openUrl(QUrl("ms-settings:sound"));
     });
-    connect(stopSound, &QPushButton::clicked, m_router, &MicRouter::stopSound);
     connect(addSound, &QPushButton::clicked, this, [this] {
         addFiles(QFileDialog::getOpenFileNames(
             this, "Добавить звуки", QString(),
@@ -285,15 +308,15 @@ void MicDeckDialog::buildUi()
     root->addLayout(footer);
 
     connect(m_musicVolume, &QSlider::valueChanged, this, [this](int value) {
-        m_router->setMusicVolume(value / 100.0f);
+        if (m_router) m_router->setMusicVolume(value / 100.0f);
         if (m_settings) m_settings->setValue("micRouter/musicVolume", value);
     });
     connect(m_voiceVolume, &QSlider::valueChanged, this, [this](int value) {
-        m_router->setVoiceVolume(value / 100.0f);
+        if (m_router) m_router->setVoiceVolume(value / 100.0f);
         if (m_settings) m_settings->setValue("micRouter/voiceVolume", value);
     });
     connect(m_monitorVolume, &QSlider::valueChanged, this, [this](int value) {
-        m_router->setMonitorVolume(value / 100.0f);
+        if (m_router) m_router->setMonitorVolume(value / 100.0f);
         if (m_settings) m_settings->setValue("micRouter/monitorVolume", value);
     });
 
@@ -386,6 +409,10 @@ void MicDeckDialog::saveRoutingSettings()
 
 bool MicDeckDialog::startRouting()
 {
+    if (!m_router) {
+        m_footerLabel->setText("Аудиодвижок ещё запускается");
+        return false;
+    }
     if (m_outputBox->currentIndex() < 0) {
         QMessageBox::information(this, "Микрофон", "Выберите виртуальный выход.");
         return false;
@@ -635,7 +662,7 @@ void MicDeckDialog::addFiles(const QStringList &files)
 
 void MicDeckDialog::playClip(int index)
 {
-    if (index < 0 || index >= m_clips.size()) return;
+    if (!m_router || index < 0 || index >= m_clips.size()) return;
     const Clip &clip = m_clips[index];
     if (m_playingPath == clip.path) {
         m_router->stopSound();
@@ -649,7 +676,7 @@ void MicDeckDialog::playClip(int index)
 void MicDeckDialog::removeClip(int index)
 {
     if (index < 0 || index >= m_clips.size()) return;
-    if (m_playingPath == m_clips[index].path) m_router->stopSound();
+    if (m_router && m_playingPath == m_clips[index].path) m_router->stopSound();
     m_clips.removeAt(index);
     saveClips();
     rebuildCards();

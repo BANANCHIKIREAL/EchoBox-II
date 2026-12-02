@@ -554,10 +554,73 @@ MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent)
     , m_settings("EchoBox", "EchoBoxII")
 {
+    m_streamArtNam = new QNetworkAccessManager(this);
+
+    m_fadeInTimer = new QTimer(this);
+    m_fadeInTimer->setInterval(40);
+    connect(m_fadeInTimer, &QTimer::timeout, [this]{
+        m_fadeFactor = qMin(1.0f, m_fadeFactor + 1.0f / float(m_cfg.crossfadeSecs * 25));
+        applyVolume();
+        if (m_fadeFactor >= 1.0f) m_fadeInTimer->stop();
+    });
+
+    setupMenuBar();
+    setupUi();
+    statusBar()->setSizeGripEnabled(false);
+    applyTheme();
+    loadSettings();
+
+    setAcceptDrops(true);
+    setMinimumSize(720, 540);
+    resize(940, 660);
+    setWindowTitle("EchoBox II");
+
+    const QIcon icon(createLogo(128, ThemeManager::palette("mocha"), m_cfg.appIconStyle));
+    setWindowIcon(icon);
+
+    QTimer::singleShot(50, this, [this] {
+        initializeMediaBackend();
+        setupTray();
+        setupConnections();
+        setVolume(m_volumePercent);
+        onSpeedChanged(m_speedCombo->currentIndex());
+        loadStreamTracksFromFile();
+        loadPlaylistsFromFile();
+#ifdef Q_OS_WIN
+        m_windowsMediaSession = std::make_unique<WindowsMediaSession>(
+            reinterpret_cast<void*>(winId()));
+        updateWindowsMediaSession();
+#endif
+    });
+    QTimer::singleShot(750, this, [this] {
+        m_discord = new DiscordRPC("1516933454309228684", this);
+    });
+    QTimer::singleShot(1500, this, [this] {
+        syncShellShortcutIcon();
+    });
+
+    QTimer::singleShot(3000, this, [this]{ if (m_cfg.autoCheckUpdates) checkForUpdates(false); });
+}
+
+MainWindow::~MainWindow() {
+    m_windowsMediaSession.reset();
+#ifdef Q_OS_WIN
+    for (int i = 0; i < 9; ++i) UnregisterHotKey(HWND(winId()), 7100 + i);
+#endif
+    apoCloseRing();
+    saveSettings();
+}
+
+bool MainWindow::startsMinimized() const { return m_cfg.startMinimized; }
+
+void MainWindow::initializeMediaBackend() {
     m_player      = new QMediaPlayer(this);
     m_audioOutput = new QAudioOutput(this);
     m_player->setAudioOutput(m_audioOutput);
+    m_player->setVideoOutput(m_videoWidget);
+
     m_micRouter = new MicRouter(m_player, this);
+    if (m_micDeckPage) m_micDeckPage->setRouter(m_micRouter);
     connect(m_micRouter, &MicRouter::activeChanged, this, [this](bool active) {
         m_micRouting = active;
         if (m_micBtn) {
@@ -606,6 +669,9 @@ MainWindow::MainWindow(QWidget *parent)
             "Не удалось декодировать трек для эквалайзера или усиления — играет "
             "обычный плеер без обработки.\n\n" + msg);
     });
+    m_eqEngine->setEqEnabled(m_cfg.eqEnabled);
+    for (int i = 0; i < kEqBandCount; ++i)
+        m_eqEngine->setEqBandGain(i, m_cfg.eqBands[i]);
 
     m_metaReader = new QMediaPlayer(this);
     connect(m_metaReader, &QMediaPlayer::metaDataChanged,
@@ -619,69 +685,18 @@ MainWindow::MainWindow(QWidget *parent)
         });
 
 #if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
-    {
-        QAudioFormat fmt;
-        fmt.setSampleRate(48000);
-        fmt.setChannelCount(2);
-        fmt.setSampleFormat(QAudioFormat::Float);
-        m_audioBufferOut = new QAudioBufferOutput(fmt, this);
-    }
+    QAudioFormat fmt;
+    fmt.setSampleRate(48000);
+    fmt.setChannelCount(2);
+    fmt.setSampleFormat(QAudioFormat::Float);
+    m_audioBufferOut = new QAudioBufferOutput(fmt, this);
     m_player->setAudioBufferOutput(m_audioBufferOut);
     connect(m_audioBufferOut, &QAudioBufferOutput::audioBufferReceived,
             this, &MainWindow::onAudioBuffer);
 #endif
 
-    m_discord = new DiscordRPC("1516933454309228684", this);
-
-    m_streamArtNam = new QNetworkAccessManager(this);
-
-    m_fadeInTimer = new QTimer(this);
-    m_fadeInTimer->setInterval(40);
-    connect(m_fadeInTimer, &QTimer::timeout, [this]{
-        m_fadeFactor = qMin(1.0f, m_fadeFactor + 1.0f / float(m_cfg.crossfadeSecs * 25));
-        applyVolume();
-        if (m_fadeFactor >= 1.0f) m_fadeInTimer->stop();
-    });
-
-    setupMenuBar();
-    setupUi();
-    setupTray();
-    setupConnections();
-    statusBar()->setSizeGripEnabled(false);
-    applyTheme();
-    loadSettings();
-
-    setAcceptDrops(true);
-    setMinimumSize(720, 540);
-    resize(940, 660);
-    setWindowTitle("EchoBox II");
-
-    const QIcon icon(createLogo(128, ThemeManager::palette("mocha"), m_cfg.appIconStyle));
-    setWindowIcon(icon);
-    syncShellShortcutIcon();
-
-#ifdef Q_OS_WIN
-    QTimer::singleShot(0, this, [this] {
-        m_windowsMediaSession = std::make_unique<WindowsMediaSession>(
-            reinterpret_cast<void*>(winId()));
-        updateWindowsMediaSession();
-    });
-#endif
-
-    QTimer::singleShot(3000, this, [this]{ if (m_cfg.autoCheckUpdates) checkForUpdates(false); });
+    applyVolume();
 }
-
-MainWindow::~MainWindow() {
-    m_windowsMediaSession.reset();
-#ifdef Q_OS_WIN
-    for (int i = 0; i < 9; ++i) UnregisterHotKey(HWND(winId()), 7100 + i);
-#endif
-    apoCloseRing();
-    saveSettings();
-}
-
-bool MainWindow::startsMinimized() const { return m_cfg.startMinimized; }
-
 
 void MainWindow::setupMenuBar() {
     QMenu *fm = menuBar()->addMenu("&Файл");
@@ -883,7 +898,6 @@ void MainWindow::setupUi() {
 
     m_videoWidget = new QVideoWidget(this);
     m_videoWidget->setFixedSize(230, 230);
-    m_player->setVideoOutput(m_videoWidget);
 
     m_mediaStack->addWidget(m_albumArt);
     m_mediaStack->addWidget(m_videoWidget);
@@ -2755,29 +2769,41 @@ void MainWindow::showMiniMoreMenu() {
 void MainWindow::syncShellShortcutIcon() {
     const QString iconRoot = QStandardPaths::writableLocation(
         QStandardPaths::AppDataLocation) + "/app-icons";
-    if (!QDir().mkpath(iconRoot)) return;
-
     QString styleName = m_cfg.appIconStyle.toLower();
     styleName.remove(QRegularExpression("[^a-z0-9_-]"));
     if (styleName.isEmpty()) styleName = "classic";
     const QString iconPath = iconRoot + "/EchoBoxII-" + styleName + ".ico";
+
+    const QString syncStamp = styleName + ":" + kAppVersion;
+    if (QFileInfo::exists(iconPath) &&
+        m_settings.value("shellIcon/syncStamp").toString() == syncStamp)
+        return;
+
+    if (!QDir().mkpath(iconRoot)) return;
     const QPixmap iconPixmap = createLogo(
         256, ThemeManager::palette("mocha"), styleName);
     if (!iconPixmap.save(iconPath, "ICO")) return;
 
-    QStringList roots = {
-        QStandardPaths::writableLocation(QStandardPaths::DesktopLocation),
-        QStandardPaths::writableLocation(QStandardPaths::ApplicationsLocation),
-        qEnvironmentVariable("PUBLIC") + "/Desktop",
-        qEnvironmentVariable("APPDATA")
-            + "/Microsoft/Internet Explorer/Quick Launch/User Pinned/TaskBar"
+    struct ShortcutRoot {
+        QString path;
+        QDirIterator::IteratorFlags flags;
+    };
+    const QList<ShortcutRoot> roots = {
+        {QStandardPaths::writableLocation(QStandardPaths::DesktopLocation),
+         QDirIterator::NoIteratorFlags},
+        {QStandardPaths::writableLocation(QStandardPaths::ApplicationsLocation),
+         QDirIterator::Subdirectories},
+        {qEnvironmentVariable("PUBLIC") + "/Desktop",
+         QDirIterator::NoIteratorFlags},
+        {qEnvironmentVariable("APPDATA")
+             + "/Microsoft/Internet Explorer/Quick Launch/User Pinned/TaskBar",
+         QDirIterator::NoIteratorFlags}
     };
 
     QSet<QString> shortcuts;
-    for (const QString &root : roots) {
-        if (root.isEmpty() || !QDir(root).exists()) continue;
-        QDirIterator it(root, {"*.lnk"}, QDir::Files,
-                        QDirIterator::Subdirectories);
+    for (const ShortcutRoot &root : roots) {
+        if (root.path.isEmpty() || !QDir(root.path).exists()) continue;
+        QDirIterator it(root.path, {"*.lnk"}, QDir::Files, root.flags);
         while (it.hasNext()) {
             const QString path = it.next();
             if (QFileInfo(path).completeBaseName().contains(
@@ -2802,6 +2828,7 @@ void MainWindow::syncShellShortcutIcon() {
     SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST | SHCNF_FLUSHNOWAIT,
                    nullptr, nullptr);
     if (shouldUninitialize) CoUninitialize();
+    m_settings.setValue("shellIcon/syncStamp", syncStamp);
 }
 
 
@@ -2809,7 +2836,20 @@ void MainWindow::loadSettings() {
     restoreGeometry(m_settings.value("geometry").toByteArray());
 
     int vol = m_settings.value("volume", 70).toInt();
-    setVolume(vol);
+    m_volumePercent = qBound(0, vol, kMaxPlayerVolumePercent);
+    const int sliderPosition = playerVolumeToSlider(m_volumePercent);
+    if (m_volumeSlider) {
+        const QSignalBlocker blocker(m_volumeSlider);
+        m_volumeSlider->setValue(sliderPosition);
+    }
+    if (m_miniVolSlider) {
+        const QSignalBlocker blocker(m_miniVolSlider);
+        m_miniVolSlider->setValue(sliderPosition);
+    }
+    if (m_volumeSpinBox) {
+        const QSignalBlocker blocker(m_volumeSpinBox);
+        m_volumeSpinBox->setValue(m_volumePercent);
+    }
 
     m_shuffle = m_settings.value("shuffle", false).toBool();
     m_shuffleBtn->setChecked(m_shuffle);
@@ -2886,14 +2926,14 @@ void MainWindow::loadSettings() {
     setWindowFlag(Qt::WindowStaysOnTopHint, alwaysOnTop);
     if (m_alwaysOnTopAct) m_alwaysOnTopAct->setChecked(alwaysOnTop);
 
-    m_eqEngine->setEqEnabled(m_cfg.eqEnabled);
-    for (int i = 0; i < kEqBandCount; ++i)
-        m_eqEngine->setEqBandGain(i, m_cfg.eqBands[i]);
+    if (m_eqEngine) {
+        m_eqEngine->setEqEnabled(m_cfg.eqEnabled);
+        for (int i = 0; i < kEqBandCount; ++i)
+            m_eqEngine->setEqBandGain(i, m_cfg.eqBands[i]);
+    }
 
     if (g_delegate) g_delegate->showIcons = m_cfg.showTrackIcons;
     applyTheme();
-    loadStreamTracksFromFile();
-    loadPlaylistsFromFile();
 }
 
 void MainWindow::saveSettings() {

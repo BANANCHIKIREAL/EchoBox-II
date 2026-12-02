@@ -62,6 +62,7 @@ mkdir "%DIST_DIR%"
 
 :: Копируем .exe
 copy "%BUILD_DIR%\EchoBoxII.exe" "%DIST_DIR%\EchoBoxII.exe" >nul
+xcopy "%BUILD_DIR%\app_icons" "%DIST_DIR%\app_icons\" /E /I /Y >nul
 
 :: windeployqt копирует все нужные Qt DLL автоматически
 "%QT_DIR%\bin\windeployqt.exe" "%DIST_DIR%\EchoBoxII.exe" ^
