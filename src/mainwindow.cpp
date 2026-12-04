@@ -566,32 +566,26 @@ MainWindow::MainWindow(QWidget *parent)
 
     setupMenuBar();
     setupUi();
+    initializeMediaBackend();
+    setupTray();
+    setupConnections();
     statusBar()->setSizeGripEnabled(false);
-    applyTheme();
     loadSettings();
+    loadStreamTracksFromFile();
+    loadPlaylistsFromFile();
 
     setAcceptDrops(true);
     setMinimumSize(720, 540);
     resize(940, 660);
     setWindowTitle("EchoBox II");
 
-    const QIcon icon(createLogo(128, ThemeManager::palette("mocha"), m_cfg.appIconStyle));
-    setWindowIcon(icon);
-
-    QTimer::singleShot(50, this, [this] {
-        initializeMediaBackend();
-        setupTray();
-        setupConnections();
-        setVolume(m_volumePercent);
-        onSpeedChanged(m_speedCombo->currentIndex());
-        loadStreamTracksFromFile();
-        loadPlaylistsFromFile();
 #ifdef Q_OS_WIN
+    QTimer::singleShot(0, this, [this] {
         m_windowsMediaSession = std::make_unique<WindowsMediaSession>(
             reinterpret_cast<void*>(winId()));
         updateWindowsMediaSession();
-#endif
     });
+#endif
     QTimer::singleShot(750, this, [this] {
         m_discord = new DiscordRPC("1516933454309228684", this);
     });
@@ -669,10 +663,6 @@ void MainWindow::initializeMediaBackend() {
             "Не удалось декодировать трек для эквалайзера или усиления — играет "
             "обычный плеер без обработки.\n\n" + msg);
     });
-    m_eqEngine->setEqEnabled(m_cfg.eqEnabled);
-    for (int i = 0; i < kEqBandCount; ++i)
-        m_eqEngine->setEqBandGain(i, m_cfg.eqBands[i]);
-
     m_metaReader = new QMediaPlayer(this);
     connect(m_metaReader, &QMediaPlayer::metaDataChanged,
             this, &MainWindow::handleMetaReaderUpdate);
@@ -694,8 +684,6 @@ void MainWindow::initializeMediaBackend() {
     connect(m_audioBufferOut, &QAudioBufferOutput::audioBufferReceived,
             this, &MainWindow::onAudioBuffer);
 #endif
-
-    applyVolume();
 }
 
 void MainWindow::setupMenuBar() {
@@ -2835,21 +2823,7 @@ void MainWindow::syncShellShortcutIcon() {
 void MainWindow::loadSettings() {
     restoreGeometry(m_settings.value("geometry").toByteArray());
 
-    int vol = m_settings.value("volume", 70).toInt();
-    m_volumePercent = qBound(0, vol, kMaxPlayerVolumePercent);
-    const int sliderPosition = playerVolumeToSlider(m_volumePercent);
-    if (m_volumeSlider) {
-        const QSignalBlocker blocker(m_volumeSlider);
-        m_volumeSlider->setValue(sliderPosition);
-    }
-    if (m_miniVolSlider) {
-        const QSignalBlocker blocker(m_miniVolSlider);
-        m_miniVolSlider->setValue(sliderPosition);
-    }
-    if (m_volumeSpinBox) {
-        const QSignalBlocker blocker(m_volumeSpinBox);
-        m_volumeSpinBox->setValue(m_volumePercent);
-    }
+    m_volumePercent = qBound(0, m_settings.value("volume", 70).toInt(), kMaxPlayerVolumePercent);
 
     m_shuffle = m_settings.value("shuffle", false).toBool();
     m_shuffleBtn->setChecked(m_shuffle);
@@ -6090,6 +6064,7 @@ void MainWindow::hideSearchOverlay() {
 
 
 void MainWindow::applyVolume() {
+    if (!m_audioOutput) return;
     const float vol = m_volumePercent / 100.0f * m_fadeFactor;
     if (m_micRouter) m_micRouter->setPlayerVolume(vol);
     if (m_eqActive) {

@@ -98,6 +98,28 @@ jobs:
             throw "yt-dlp SHA-256 mismatch: $actualYtDlpHash"
           }
 
+      - name: Check that the packaged application starts
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dist = Join-Path $PWD 'dist/EchoBox-II'
+          $process = Start-Process -FilePath (Join-Path $dist 'EchoBoxII.exe') `
+            -WorkingDirectory $dist -WindowStyle Hidden -PassThru
+          try {
+            if ($process.WaitForExit(10000)) {
+              throw "EchoBox II exited during startup with code $($process.ExitCode)"
+            }
+            if (-not $process.Responding) {
+              throw 'EchoBox II is not responding after startup'
+            }
+          } finally {
+            if (-not $process.HasExited) {
+              $process.Kill()
+              $process.WaitForExit()
+            }
+            $process.Dispose()
+          }
+
       - name: Package portable ZIP
         shell: pwsh
         run: |
